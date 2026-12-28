@@ -1,0 +1,52 @@
+{
+  "name": "@opentprm/mcp",
+  "version": "0.2.0",
+  "description": "Local, offline-safe MCP server and CLI for deterministic third-party risk management checks.",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://opentprm.com/tools",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/piotrdev107/opentprm-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/piotrdev107/opentprm-mcp/issues"
+  },
+  "keywords": [
+    "tprm",
+    "mcp",
+    "dora",
+    "fca-ps26-2",
+    "pra-ss2-21",
+    "soc2",
+    "iso27001",
+    "third-party-risk"
+  ],
+  "bin": {
+    "opentprm-mcp": "./dist/src/index.js",
+    "opentprm-check": "./dist/src/cli.js"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22.22.3"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => fs.cpSync('src/data', 'dist/src/data', { recursive: true }))\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "check:offline": "node scripts/check-offline.mjs",
+    "start": "node dist/src/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  }
+}
