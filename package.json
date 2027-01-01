@@ -1,6 +1,6 @@
 {
   "name": "@opentprm/mcp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Local, offline-safe MCP server for deterministic third-party risk management checks.",
   "type": "module",
   "license": "MIT",

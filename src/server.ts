@@ -39,7 +39,7 @@ const PageTextArraySchema = z.array(
 export function buildServer(config: ServerConfig): McpServer {
   const server = new McpServer({
     name: 'opentprm-mcp',
-    version: '0.2.0',
+    version: '0.2.1',
   });
 
   server.registerTool(
