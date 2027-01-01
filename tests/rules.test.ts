@@ -272,6 +272,8 @@ test('citations: verified, wrong_page, not_found, and normalised soft-hyphen/sma
   assert.equal(exact.results[1].status, 'wrong_page');
   assert.deepEqual(exact.results[1].actualPages, [2]);
   assert.equal(exact.results[2].status, 'not_found');
+  assert.equal('sha256' in exact, false);
+  assert.equal('byteLength' in exact, false);
 
   const norm = verifyCitations(
     'soc2-sample',
@@ -280,6 +282,44 @@ test('citations: verified, wrong_page, not_found, and normalised soft-hyphen/sma
     'normalised'
   );
   assert.equal(norm.results[0].status, 'verified');
+  assert.equal('warnings' in norm, false);
+});
+
+test('citations: normalised mode folds ligatures, Unicode hyphens, digit line breaks, mixed hyphen wraps, and dynamic PUA sentinel', () => {
+  const pages = [
+    {
+      page: 1,
+      text:
+        '\uE000 The of\uFB01ce \uFB02ow relies on sub\u2010\nprocessor\u200B monitoring, sub\u2011processor audits, ' +
+        'ISO/IEC 27001-\n2022 certifi-\ncate scope, and CC6-\n1 re-\n\u00E9valuation.',
+    },
+  ];
+  const exact = verifyCitations(
+    'pdf-norm',
+    pages,
+    [{ id: 'c1', quote: 'office flow relies on subprocessor monitoring', citedPage: 1 }],
+    'exact'
+  );
+  assert.equal(exact.results[0].status, 'not_found');
+
+  const norm = verifyCitations(
+    'pdf-norm',
+    pages,
+    [
+      { id: 'c1', quote: 'office flow relies on subprocessor monitoring', citedPage: 1 },
+      { id: 'c2', quote: 'relies on sub-processor monitoring, sub-processor audits', citedPage: 1 },
+      { id: 'c3', quote: 'ISO/IEC 27001-2022 certificate scope, and CC6-1 re-évaluation.', citedPage: 1 },
+      { id: 'c4', quote: 'sub-processor audits, ISO/IEC 27001-2022 certificate scope', citedPage: 1 },
+      { id: 'c5', quote: 'CC6-1 reévaluation.', citedPage: 1 },
+    ],
+    'normalised',
+    ['Sample warning'],
+    { sha256: 'a'.repeat(64), byteLength: 1234 }
+  );
+  assert.equal(norm.summary.verified, 5);
+  assert.deepEqual(norm.warnings, ['Sample warning']);
+  assert.equal(norm.sha256, 'a'.repeat(64));
+  assert.equal(norm.byteLength, 1234);
 });
 
 test('report: deterministic sorting and CSV formula guard', () => {

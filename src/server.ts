@@ -1,8 +1,15 @@
+import { createHash } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { readAllowedTextFile } from './io/safe-fs.js';
+import {
+  ALLOWED_TEXT_EXTENSIONS,
+  DEFAULT_BINARY_EXTENSIONS,
+  listAllowedFiles,
+  readAllowedBinaryFile,
+} from './io/safe-fs.js';
+import { extractPdfPages, MAX_PDF_PAGE_WINDOW } from './io/pdf.js';
 import { evaluateFreshness } from './rules/freshness.js';
-import { verifyCitations, type PageText } from './rules/citations.js';
+import { verifyCitations, type PageText, type VerifiedFileMeta } from './rules/citations.js';
 import { formatValidationReport } from './rules/report.js';
 
 export interface ServerConfig {
@@ -39,15 +46,105 @@ const PageTextArraySchema = z.array(
 export function buildServer(config: ServerConfig): McpServer {
   const server = new McpServer({
     name: 'opentprm-mcp',
-    version: '0.2.1',
+    version: '0.3.1',
   });
+
+  server.registerTool(
+    'list_allowed_files',
+    {
+      title: 'List Allowed Files',
+      description:
+        'List readable supplier pack files (.pdf, .txt, .md, .csv, .json) inside the configured --allowed-root folder as sorted relative paths with extensions and byte sizes. Skips hidden files and symlinks.',
+      inputSchema: {},
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async () => {
+      try {
+        const result = await listAllowedFiles(config.allowedRoot);
+        return {
+          content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+          structuredContent: result as unknown as Record<string, unknown>,
+        };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: err instanceof Error ? err.message : String(err) }],
+        };
+      }
+    }
+  );
+
+  server.registerTool(
+    'extract_pdf_pages',
+    {
+      title: 'Extract PDF Pages',
+      description:
+        'Extract bounded page text, SHA-256 fingerprint, and triage metadata (page labels, encryption/copy permissions, repeated watermarks/headers, suspected scans, and garbled encoding) offline from a local text PDF inside --allowed-root. No OCR is performed.',
+      inputSchema: {
+        path: z.string().describe('Relative path to a .pdf file inside --allowed-root.'),
+        documentId: z.string().optional(),
+        startPage: z.number().int().positive().optional().describe('1-indexed start page (default: 1).'),
+        endPage: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe(
+            '1-indexed inclusive end page (default: startPage + 29 when includeText is true, or up to 500 pages when includeText is false).'
+          ),
+        maxChars: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe(
+            'Optional character budget across extracted pages; stops cleanly after at least 1 page. Ignored when includeText is false.'
+          ),
+        includeText: z
+          .boolean()
+          .default(true)
+          .describe(
+            'When false, run scan/garbled/label/watermark triage across up to 500 pages while omitting extracted page text.'
+          ),
+        password: z
+          .string()
+          .optional()
+          .describe(
+            'Optional PDF password; never logged or returned by this server. Warning: passing a password in chat exposes it to your AI host context/history.'
+          ),
+      },
+      annotations: READ_ONLY_ANNOTATIONS,
+    },
+    async (input) => {
+      try {
+        const bytes = await readAllowedBinaryFile(config.allowedRoot, input.path, DEFAULT_BINARY_EXTENSIONS, false);
+        const result = await extractPdfPages(bytes, {
+          documentId: input.documentId ?? input.path,
+          startPage: input.startPage,
+          endPage: input.endPage,
+          maxChars: input.maxChars,
+          includeText: input.includeText,
+          password: input.password,
+        });
+        return {
+          content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+          structuredContent: result as unknown as Record<string, unknown>,
+        };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: err instanceof Error ? err.message : String(err) }],
+        };
+      }
+    }
+  );
 
   server.registerTool(
     'check_artefact_freshness',
     {
       title: 'Check Artefact Freshness',
       description:
-        'Deterministically validate ISO 27001, SOC 2 Type II, bridge letter, penetration test, DPA, and subprocessor dates against an explicit as-of date.',
+        'Deterministically validate ISO 27001, SOC 2 Type II, bridge letter, penetration test, DPA, and sub-processor dates against an explicit as-of date.',
       inputSchema: {
         asOfDate: z.string().describe('Explicit reference date in ISO YYYY-MM-DD format.'),
         materialityTier: z.enum(['material', 'standard', 'low']).optional(),
@@ -143,10 +240,15 @@ export function buildServer(config: ServerConfig): McpServer {
     {
       title: 'Verify Verbatim Citations',
       description:
-        'Check quoted passages and cited page numbers offline against local UTF-8 text, Markdown, or page-indexed JSON ([{ page, text }]).',
+        'Check quoted passages and cited page numbers offline against local PDFs, UTF-8 text, Markdown, CSV, or page-indexed JSON ([{ page, text }]). Defaults to normalised matching for .pdf files and exact matching otherwise.',
       inputSchema: {
         documentId: z.string(),
-        matchMode: z.enum(['exact', 'normalised']).default('exact'),
+        matchMode: z
+          .enum(['exact', 'normalised'])
+          .optional()
+          .describe(
+            'Defaults to "normalised" for local .pdf files and "exact" for inline text, pages, and text files.'
+          ),
         source: z.discriminatedUnion('mode', [
           z.object({
             mode: z.literal('pages'),
@@ -160,6 +262,24 @@ export function buildServer(config: ServerConfig): McpServer {
           z.object({
             mode: z.literal('file'),
             path: z.string(),
+            password: z
+              .string()
+              .optional()
+              .describe(
+                'Optional PDF password for .pdf files; never logged or returned by this server. Warning: passing a password in chat exposes it to your AI host context/history.'
+              ),
+            startPage: z
+              .number()
+              .int()
+              .positive()
+              .optional()
+              .describe('Optional 1-indexed start page for .pdf files (default: 1).'),
+            endPage: z
+              .number()
+              .int()
+              .positive()
+              .optional()
+              .describe('Optional 1-indexed inclusive end page for .pdf files (max 500 pages per call).'),
           }),
         ]),
         citations: z.array(
@@ -174,7 +294,12 @@ export function buildServer(config: ServerConfig): McpServer {
     },
     async (input) => {
       try {
+        const isPdfFile = input.source.mode === 'file' && input.source.path.toLowerCase().endsWith('.pdf');
+        const matchMode = input.matchMode ?? (isPdfFile ? 'normalised' : 'exact');
         let pages: PageText[];
+        let warnings: string[] | undefined;
+        let fileMeta: VerifiedFileMeta | undefined;
+
         if (input.source.mode === 'pages') {
           pages = input.source.pages;
         } else if (input.source.mode === 'inline_text') {
@@ -183,8 +308,61 @@ export function buildServer(config: ServerConfig): McpServer {
           } else {
             pages = [{ page: 1, text: input.source.text }];
           }
+        } else if (isPdfFile) {
+          const bytes = await readAllowedBinaryFile(
+            config.allowedRoot,
+            input.source.path,
+            DEFAULT_BINARY_EXTENSIONS,
+            true
+          );
+          const extracted = await extractPdfPages(bytes, {
+            documentId: input.documentId,
+            startPage: input.source.startPage ?? 1,
+            endPage: input.source.endPage,
+            defaultWindow: MAX_PDF_PAGE_WINDOW,
+            maxWindow: MAX_PDF_PAGE_WINDOW,
+            includeText: true,
+            password: input.source.password,
+          });
+          fileMeta = { sha256: extracted.sha256, byteLength: extracted.byteLength };
+          pages = extracted.pages.map((p) => ({ page: p.page, text: p.text }));
+          const pdfWarnings = extracted.warnings.map((w) =>
+            extracted.truncated && w.includes('Continue from nextStartPage=')
+              ? `PDF has ${extracted.totalPages} pages; verify_citations checked pages ${extracted.startPage}-${extracted.endPage}. Re-run verify_citations with startPage=${extracted.nextStartPage} (or extract remaining pages with extract_pdf_pages) to check pages beyond ${extracted.endPage}.`
+              : w
+          );
+
+          const outOfRange = input.citations.filter(
+            (c) =>
+              c.citedPage !== null &&
+              c.citedPage !== undefined &&
+              (c.citedPage < extracted.startPage || c.citedPage > extracted.endPage)
+          );
+          if (outOfRange.length > 0) {
+            const labels = outOfRange.map((c) => `${c.id} (page ${c.citedPage})`).join(', ');
+            pdfWarnings.push(
+              `Citation(s) reference page(s) outside the extracted PDF range (${extracted.startPage}-${extracted.endPage}): ${labels}. Re-run verify_citations with startPage/endPage covering those pages before treating them as not_found.`
+            );
+          }
+
+          if (pdfWarnings.length > 0) {
+            warnings = pdfWarnings;
+          }
         } else {
-          const text = await readAllowedTextFile(config.allowedRoot, input.source.path);
+          const rawBytes = await readAllowedBinaryFile(
+            config.allowedRoot,
+            input.source.path,
+            ALLOWED_TEXT_EXTENSIONS,
+            true
+          );
+          fileMeta = {
+            sha256: createHash('sha256').update(rawBytes).digest('hex'),
+            byteLength: rawBytes.byteLength,
+          };
+          const text = Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength).toString('utf8');
+          if (input.source.startPage !== undefined || input.source.endPage !== undefined) {
+            warnings = [`startPage/endPage apply only to .pdf files and were ignored for "${input.source.path}".`];
+          }
           if (input.source.path.toLowerCase().endsWith('.json')) {
             let parsed: unknown;
             try {
@@ -206,7 +384,8 @@ export function buildServer(config: ServerConfig): McpServer {
             pages = text.split('\f').map((chunk, idx) => ({ page: idx + 1, text: chunk }));
           }
         }
-        const result = verifyCitations(input.documentId, pages, input.citations, input.matchMode);
+
+        const result = verifyCitations(input.documentId, pages, input.citations, matchMode, warnings, fileMeta);
         return {
           content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
           structuredContent: result as unknown as Record<string, unknown>,
