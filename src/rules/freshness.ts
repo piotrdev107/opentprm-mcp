@@ -10,6 +10,7 @@ export interface FreshnessPolicy {
   maxSubprocessorAgeMonths: number;
   maxPentestAgeMonths: number;
   nonMaterialMaxPentestAgeMonths: number;
+  lowRiskMaxPentestAgeMonths: number;
 }
 
 export const DEFAULT_FRESHNESS_POLICY: FreshnessPolicy = {
@@ -22,6 +23,7 @@ export const DEFAULT_FRESHNESS_POLICY: FreshnessPolicy = {
   maxSubprocessorAgeMonths: 12,
   maxPentestAgeMonths: 12,
   nonMaterialMaxPentestAgeMonths: 18,
+  lowRiskMaxPentestAgeMonths: 24,
 };
 
 export interface ArtefactFreshnessInput {
@@ -33,7 +35,6 @@ export interface ArtefactFreshnessInput {
     edition?: string;
     issueDate?: string;
     expiryDate?: string;
-    scope?: string;
   };
   soc2?: {
     present: boolean;
@@ -49,7 +50,6 @@ export interface ArtefactFreshnessInput {
       signedDate?: string;
       signedByManagement?: boolean;
     };
-    scope?: string;
   };
   dpa?: {
     present: boolean;
@@ -175,6 +175,50 @@ export function evaluateFreshness(input: ArtefactFreshnessInput): FreshnessResul
           })
         );
       }
+      const isoExpiry = iso.expiryDate ? parseIsoDateUtc(iso.expiryDate) : null;
+      if (iso.issueDate) {
+        const issue = parseIsoDateUtc(iso.issueDate);
+        if (!issue) {
+          findings.push(
+            makeFinding({
+              finding_id: 'ISO27001-ISSUE-01',
+              severity: 'warning',
+              checklist_item: 'ISO/IEC 27001 issue date format',
+              document: 'ISO 27001',
+              page: 1,
+              evidence: iso.issueDate,
+              action: 'Provide valid ISO YYYY-MM-DD issue date.',
+            })
+          );
+        } else {
+          if (issue.getTime() > asOf.getTime()) {
+            findings.push(
+              makeFinding({
+                finding_id: 'ISO27001-ISSUE-02',
+                severity: 'blocker',
+                checklist_item: 'ISO/IEC 27001 issueDate <= asOfDate',
+                document: 'ISO 27001',
+                page: 1,
+                evidence: `issueDate ${iso.issueDate} is after asOfDate ${input.asOfDate}`,
+                action: 'Verify certificate issue date against the signed certificate and accredited CB registry.',
+              })
+            );
+          }
+          if (isoExpiry && issue.getTime() > isoExpiry.getTime()) {
+            findings.push(
+              makeFinding({
+                finding_id: 'ISO27001-ISSUE-03',
+                severity: 'blocker',
+                checklist_item: 'ISO/IEC 27001 issueDate <= expiryDate',
+                document: 'ISO 27001',
+                page: 1,
+                evidence: `issueDate ${iso.issueDate} is after expiryDate ${iso.expiryDate}`,
+                action: 'Verify certificate issue and expiry dates against the original certificate.',
+              })
+            );
+          }
+        }
+      }
       if (!iso.expiryDate) {
         unknowns.push('ISO 27001 expiryDate not provided.');
         findings.push(
@@ -189,8 +233,7 @@ export function evaluateFreshness(input: ArtefactFreshnessInput): FreshnessResul
           })
         );
       } else {
-        const expiry = parseIsoDateUtc(iso.expiryDate);
-        if (!expiry) {
+        if (!isoExpiry) {
           findings.push(
             makeFinding({
               finding_id: 'ISO27001-DATE-02',
@@ -203,7 +246,7 @@ export function evaluateFreshness(input: ArtefactFreshnessInput): FreshnessResul
             })
           );
         } else {
-          const daysRemaining = diffDays(expiry, asOf);
+          const daysRemaining = diffDays(isoExpiry, asOf);
           if (daysRemaining < 0) {
             findings.push(
               makeFinding({
@@ -388,65 +431,123 @@ export function evaluateFreshness(input: ArtefactFreshnessInput): FreshnessResul
               action: 'Request current SOC 2 Type II report; bridge letters cannot cure a report older than 12 months.',
             })
           );
-        } else if (gapDays > effectiveGapCeiling) {
-          const bl = s.bridgeLetter;
-          if (!bl) {
+        } else if (gapDays > effectiveGapCeiling && !s.bridgeLetter) {
+          findings.push(
+            makeFinding({
+              finding_id: 'SOC2-BRIDGE-01',
+              severity: strictTier ? 'blocker' : 'warning',
+              checklist_item: `SOC 2 gap <= ${effectiveGapCeiling} days or covered by bridge letter`,
+              document: 'SOC 2',
+              page: 1,
+              evidence: `${gapDays} days since periodEnd ${s.periodEnd} with no bridge letter (tier=${materialityTier})`,
+              action: 'Request a management-signed bridge letter covering the gap period.',
+            })
+          );
+        }
+      }
+
+      if (s.bridgeLetter) {
+        const bl = s.bridgeLetter;
+        const from = bl.coveredFrom ? parseIsoDateUtc(bl.coveredFrom) : null;
+        const to = bl.coveredTo ? parseIsoDateUtc(bl.coveredTo) : null;
+        const spanDays = from && to ? diffDays(to, from) + 1 : null;
+
+        if (periodEnd) {
+          const expectedStart = addDays(periodEnd, 1);
+          const contiguous = Boolean(
+            from && to && from.getTime() <= expectedStart.getTime() && to.getTime() >= asOf.getTime()
+          );
+          if (!contiguous) {
             findings.push(
               makeFinding({
-                finding_id: 'SOC2-BRIDGE-01',
-                severity: strictTier ? 'blocker' : 'warning',
-                checklist_item: `SOC 2 gap <= ${effectiveGapCeiling} days or covered by bridge letter`,
-                document: 'SOC 2',
+                finding_id: 'SOC2-BRIDGE-02',
+                severity: 'warning',
+                checklist_item: 'Bridge letter covers gap contiguously',
+                document: 'Bridge Letter',
                 page: 1,
-                evidence: `${gapDays} days since periodEnd ${s.periodEnd} with no bridge letter (tier=${materialityTier})`,
-                action: 'Request a management-signed bridge letter covering the gap period.',
+                evidence: `Expected ${expectedStart.toISOString().slice(0, 10)}..${input.asOfDate}, got ${bl.coveredFrom ?? 'null'}..${bl.coveredTo ?? 'null'}`,
+                action: 'Request updated bridge letter closing the uncovered date gap.',
+              })
+            );
+          }
+        }
+        if (spanDays !== null && spanDays > policy.maxBridgeLetterDays) {
+          findings.push(
+            makeFinding({
+              finding_id: 'SOC2-BRIDGE-03',
+              severity: 'warning',
+              checklist_item: `Bridge letter duration <= ${policy.maxBridgeLetterDays} days`,
+              document: 'Bridge Letter',
+              page: 1,
+              evidence: `Bridge letter spans ${spanDays} days (zero independent audit assurance)`,
+              action: 'Request updated SOC 2 Type II report rather than relying on an extended bridge letter.',
+            })
+          );
+        }
+        if (bl.signedByManagement === false) {
+          findings.push(
+            makeFinding({
+              finding_id: 'SOC2-BRIDGE-04',
+              severity: 'warning',
+              checklist_item: 'Bridge letter signed by management',
+              document: 'Bridge Letter',
+              page: 1,
+              evidence: 'signedByManagement is false',
+              action: 'Confirm an authorised officer of the supplier signed the bridge letter.',
+            })
+          );
+        }
+        if (bl.signedDate) {
+          const signed = parseIsoDateUtc(bl.signedDate);
+          if (!signed) {
+            findings.push(
+              makeFinding({
+                finding_id: 'SOC2-BRIDGE-05',
+                severity: 'warning',
+                checklist_item: 'Bridge letter signed date format',
+                document: 'Bridge Letter',
+                page: 1,
+                evidence: bl.signedDate,
+                action: 'Provide valid ISO YYYY-MM-DD signedDate.',
               })
             );
           } else {
-            const from = bl.coveredFrom ? parseIsoDateUtc(bl.coveredFrom) : null;
-            const to = bl.coveredTo ? parseIsoDateUtc(bl.coveredTo) : null;
-            const expectedStart = addDays(periodEnd, 1);
-            const contiguous = Boolean(
-              from && to && from.getTime() <= expectedStart.getTime() && to.getTime() >= asOf.getTime()
-            );
-            const spanDays = from && to ? diffDays(to, from) + 1 : null;
-
-            if (!contiguous) {
+            if (signed.getTime() > asOf.getTime()) {
               findings.push(
                 makeFinding({
-                  finding_id: 'SOC2-BRIDGE-02',
-                  severity: 'warning',
-                  checklist_item: 'Bridge letter covers gap contiguously',
+                  finding_id: 'SOC2-BRIDGE-06',
+                  severity: 'blocker',
+                  checklist_item: 'Bridge letter signedDate <= asOfDate',
                   document: 'Bridge Letter',
                   page: 1,
-                  evidence: `Expected ${expectedStart.toISOString().slice(0, 10)}..${input.asOfDate}, got ${bl.coveredFrom ?? 'null'}..${bl.coveredTo ?? 'null'}`,
-                  action: 'Request updated bridge letter closing the uncovered date gap.',
+                  evidence: `signedDate ${bl.signedDate} is after asOfDate ${input.asOfDate}`,
+                  action: 'Verify bridge letter signature date against the signed letter.',
                 })
               );
             }
-            if (spanDays !== null && spanDays > policy.maxBridgeLetterDays) {
+            if (from && signed.getTime() < from.getTime()) {
               findings.push(
                 makeFinding({
-                  finding_id: 'SOC2-BRIDGE-03',
-                  severity: 'warning',
-                  checklist_item: `Bridge letter duration <= ${policy.maxBridgeLetterDays} days`,
+                  finding_id: 'SOC2-BRIDGE-07',
+                  severity: 'blocker',
+                  checklist_item: 'Bridge letter signedDate >= coveredFrom',
                   document: 'Bridge Letter',
                   page: 1,
-                  evidence: `Bridge letter spans ${spanDays} days (zero independent audit assurance)`,
-                  action: 'Request updated SOC 2 Type II report rather than relying on an extended bridge letter.',
+                  evidence: `signedDate ${bl.signedDate} is before coveredFrom ${bl.coveredFrom}`,
+                  action: 'Request a valid bridge letter signed on or after the start of the covered gap period.',
                 })
               );
-            }
-            if (bl.signedByManagement === false) {
+            } else if (to && signed.getTime() < to.getTime()) {
               findings.push(
                 makeFinding({
-                  finding_id: 'SOC2-BRIDGE-04',
-                  severity: 'warning',
-                  checklist_item: 'Bridge letter signed by management',
+                  finding_id: 'SOC2-BRIDGE-08',
+                  severity: 'info',
+                  checklist_item: 'Bridge letter signed on or after coveredTo',
                   document: 'Bridge Letter',
                   page: 1,
-                  evidence: 'signedByManagement is false',
-                  action: 'Confirm an authorised officer of the supplier signed the bridge letter.',
+                  evidence: `signedDate ${bl.signedDate} is before coveredTo ${bl.coveredTo}`,
+                  action:
+                    'Note that the letter was signed before the end of the stated bridge window; confirm no subsequent material changes.',
                 })
               );
             }
@@ -557,7 +658,11 @@ export function evaluateFreshness(input: ArtefactFreshnessInput): FreshnessResul
     const pt = input.pentest;
     const materialityTier = input.materialityTier ?? 'standard';
     const strictTier = materialityTier === 'material' || Boolean(input.operatesFinancialControls);
-    const maxAgeMonths = strictTier ? policy.maxPentestAgeMonths : policy.nonMaterialMaxPentestAgeMonths;
+    const maxAgeMonths = strictTier
+      ? policy.maxPentestAgeMonths
+      : materialityTier === 'low'
+        ? policy.lowRiskMaxPentestAgeMonths
+        : policy.nonMaterialMaxPentestAgeMonths;
 
     if (!pt.present) {
       findings.push(

@@ -161,6 +161,96 @@ test('freshness: ISO 27001:2013 past 2025-10-31 is blocker, and pentest rules ca
     },
   });
   assert.equal(stdUnverifiedHigh.findings.find((f) => f.finding_id === 'PENTEST-OPEN-01')?.severity, 'blocker');
+
+  const low20Months = evaluateFreshness({
+    asOfDate: '2026-12-28',
+    materialityTier: 'low',
+    pentest: {
+      present: true,
+      methodology: 'pentest',
+      testDate: '2025-04-28',
+    },
+  });
+  assert.equal(low20Months.summary.blockers, 0);
+  assert.equal(low20Months.summary.warnings, 0);
+
+  const low25Months = evaluateFreshness({
+    asOfDate: '2026-12-28',
+    materialityTier: 'low',
+    pentest: {
+      present: true,
+      methodology: 'pentest',
+      testDate: '2024-11-28',
+    },
+  });
+  assert.equal(low25Months.findings.find((f) => f.finding_id === 'PENTEST-AGE-01')?.severity, 'warning');
+});
+
+test('freshness: validates iso27001.issueDate, bridgeLetter.signedDate, and bridge letter inside gap ceiling', () => {
+  const res = evaluateFreshness({
+    asOfDate: '2026-12-27',
+    materialityTier: 'standard',
+    iso27001: {
+      present: true,
+      edition: '2022',
+      issueDate: '2027-01-10',
+      expiryDate: '2026-12-31',
+    },
+    soc2: {
+      present: true,
+      reportType: 'type2',
+      periodEnd: '2026-10-01', // 87 days before asOfDate (<= 180d ceiling)
+      opinion: 'unmodified',
+      bridgeLetter: {
+        coveredFrom: '2026-10-02',
+        coveredTo: '2026-12-27',
+        signedDate: '2026-09-30',
+        signedByManagement: false,
+      },
+    },
+  });
+  const byId = new Map(res.findings.map((f) => [f.finding_id, f.severity]));
+  assert.equal(byId.get('ISO27001-ISSUE-02'), 'blocker');
+  assert.equal(byId.get('ISO27001-ISSUE-03'), 'blocker');
+  assert.equal(byId.get('SOC2-BRIDGE-04'), 'warning');
+  assert.equal(byId.get('SOC2-BRIDGE-07'), 'blocker');
+
+  const earlySign = evaluateFreshness({
+    asOfDate: '2026-12-27',
+    materialityTier: 'standard',
+    soc2: {
+      present: true,
+      reportType: 'type2',
+      periodEnd: '2026-10-01',
+      opinion: 'unmodified',
+      bridgeLetter: {
+        coveredFrom: '2026-10-02',
+        coveredTo: '2026-12-27',
+        signedDate: '2026-12-20',
+        signedByManagement: true,
+      },
+    },
+  });
+  assert.equal(earlySign.findings.find((f) => f.finding_id === 'SOC2-BRIDGE-08')?.severity, 'info');
+
+  const invalidAndFuture = evaluateFreshness({
+    asOfDate: '2026-12-27',
+    iso27001: { present: true, edition: '2022', issueDate: '2026-13-01', expiryDate: '2028-01-01' },
+    soc2: {
+      present: true,
+      reportType: 'type2',
+      periodEnd: '2026-10-01',
+      opinion: 'unmodified',
+      bridgeLetter: {
+        coveredFrom: '2026-10-02',
+        coveredTo: '2026-12-27',
+        signedDate: '2027-01-05',
+      },
+    },
+  });
+  const invMap = new Map(invalidAndFuture.findings.map((f) => [f.finding_id, f.severity]));
+  assert.equal(invMap.get('ISO27001-ISSUE-01'), 'warning');
+  assert.equal(invMap.get('SOC2-BRIDGE-06'), 'blocker');
 });
 
 test('citations: verified, wrong_page, not_found, and normalised soft-hyphen/smart-quote match', () => {
@@ -232,4 +322,33 @@ test('report: deterministic sorting and CSV formula guard', () => {
   assert.equal(lines[0], 'finding_id,severity,checklist_item,document,page,evidence,action,owner,due_date,status');
   assert.ok(lines[1].startsWith('B-1,blocker'));
   assert.ok(lines[2].includes("'=SUM(A1:A2)"));
+});
+
+test('report: markdown omits empty Inventory table and labels Workflow / checklist version', () => {
+  const mdWithoutInventory = formatValidationReport({
+    format: 'markdown',
+    metadata: {
+      supplier: 'Acme Ltd',
+      checklistVersion: '0.2.0',
+      rulesVersion: '0.2.0',
+      generatedAt: '2026-12-28T00:00:00Z',
+    },
+    findings: [],
+  });
+  assert.equal(mdWithoutInventory.includes('## Inventory'), false);
+  assert.ok(mdWithoutInventory.includes('- Workflow / checklist version: 0.2.0'));
+
+  const mdWithInventory = formatValidationReport({
+    format: 'markdown',
+    metadata: {
+      supplier: 'Acme Ltd',
+      checklistVersion: '0.2.0',
+      rulesVersion: '0.2.0',
+      generatedAt: '2026-12-28T00:00:00Z',
+    },
+    findings: [],
+    inventory: [{ document: 'soc2.pdf', type: 'SOC 2 Type II', date: '2026-11-01', status: 'reviewed' }],
+  });
+  assert.ok(mdWithInventory.includes('## Inventory'));
+  assert.ok(mdWithInventory.includes('| soc2.pdf | SOC 2 Type II | 2026-11-01 | — | reviewed |'));
 });

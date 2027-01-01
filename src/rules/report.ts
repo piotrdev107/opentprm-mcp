@@ -124,18 +124,20 @@ export function formatValidationReport(input: FormatReportInput): string {
     }
   }
 
-  lines.push('## Inventory', '', '| Document | Type | Date | Period | Status |', '| --- | --- | --- | --- | --- |');
-  const escapeCell = (value: string) => value.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
-  for (const item of input.inventory ?? []) {
-    lines.push(
-      `| ${escapeCell(item.document)} | ${escapeCell(item.type)} | ${escapeCell(item.date ?? '—')} | ${escapeCell(item.period ?? '—')} | ${escapeCell(item.status)} |`
-    );
+  if (input.inventory && input.inventory.length > 0) {
+    lines.push('## Inventory', '', '| Document | Type | Date | Period | Status |', '| --- | --- | --- | --- | --- |');
+    const escapeCell = (value: string) => value.replace(/\r?\n/g, ' ').replace(/\|/g, '\\|');
+    for (const item of input.inventory) {
+      lines.push(
+        `| ${escapeCell(item.document)} | ${escapeCell(item.type)} | ${escapeCell(item.date ?? '—')} | ${escapeCell(item.period ?? '—')} | ${escapeCell(item.status)} |`
+      );
+    }
+    lines.push('');
   }
   lines.push(
-    '',
     '## Appendix',
     '',
-    `- Checklist version: ${input.metadata.checklistVersion}`,
+    `- Workflow / checklist version: ${input.metadata.checklistVersion}`,
     `- Rules version: ${input.metadata.rulesVersion}`,
     `- Generated at: ${input.metadata.generatedAt}`,
     ''

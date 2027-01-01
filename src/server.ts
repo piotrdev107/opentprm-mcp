@@ -29,6 +29,13 @@ const FindingSchema = z.object({
   status: z.string(),
 });
 
+const PageTextArraySchema = z.array(
+  z.object({
+    page: z.number().int().positive(),
+    text: z.string(),
+  })
+);
+
 export function buildServer(config: ServerConfig): McpServer {
   const server = new McpServer({
     name: 'opentprm-mcp',
@@ -51,7 +58,6 @@ export function buildServer(config: ServerConfig): McpServer {
             edition: z.string().optional(),
             issueDate: z.string().optional(),
             expiryDate: z.string().optional(),
-            scope: z.string().optional(),
           })
           .optional(),
         soc2: z
@@ -71,7 +77,6 @@ export function buildServer(config: ServerConfig): McpServer {
                 signedByManagement: z.boolean().optional(),
               })
               .optional(),
-            scope: z.string().optional(),
           })
           .optional(),
         dpa: z
@@ -111,6 +116,7 @@ export function buildServer(config: ServerConfig): McpServer {
             maxSubprocessorAgeMonths: z.number().int().positive().optional(),
             maxPentestAgeMonths: z.number().int().positive().optional(),
             nonMaterialMaxPentestAgeMonths: z.number().int().positive().optional(),
+            lowRiskMaxPentestAgeMonths: z.number().int().positive().optional(),
           })
           .optional(),
       },
@@ -137,7 +143,7 @@ export function buildServer(config: ServerConfig): McpServer {
     {
       title: 'Verify Verbatim Citations',
       description:
-        'Check quoted passages and cited page numbers offline against local UTF-8 text, Markdown, or pre-extracted page text.',
+        'Check quoted passages and cited page numbers offline against local UTF-8 text, Markdown, or page-indexed JSON ([{ page, text }]).',
       inputSchema: {
         documentId: z.string(),
         matchMode: z.enum(['exact', 'normalised']).default('exact'),
@@ -179,7 +185,26 @@ export function buildServer(config: ServerConfig): McpServer {
           }
         } else {
           const text = await readAllowedTextFile(config.allowedRoot, input.source.path);
-          pages = text.split('\f').map((chunk, idx) => ({ page: idx + 1, text: chunk }));
+          if (input.source.path.toLowerCase().endsWith('.json')) {
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(text);
+            } catch (parseErr) {
+              throw new Error(
+                `Invalid JSON in "${input.source.path}": ${parseErr instanceof Error ? parseErr.message : String(parseErr)}`,
+                { cause: parseErr }
+              );
+            }
+            const checked = PageTextArraySchema.safeParse(parsed);
+            if (!checked.success) {
+              throw new Error(
+                `Invalid page-indexed JSON in "${input.source.path}": expected an array of { page: positive integer, text: string }.`
+              );
+            }
+            pages = checked.data;
+          } else {
+            pages = text.split('\f').map((chunk, idx) => ({ page: idx + 1, text: chunk }));
+          }
         }
         const result = verifyCitations(input.documentId, pages, input.citations, input.matchMode);
         return {
@@ -199,7 +224,8 @@ export function buildServer(config: ServerConfig): McpServer {
     'format_validation_report',
     {
       title: 'Format Validation Report',
-      description: 'Deterministically format canonical findings into CSV (with formula guard), Markdown, or JSON.',
+      description:
+        'Deterministically format canonical findings (finding_id, severity, checklist_item, document, page, evidence, action, owner, due_date, status) into CSV (with formula guard), Markdown, or JSON. Map native skill outputs (see README.md) before calling.',
       inputSchema: {
         format: z.enum(['csv', 'json', 'markdown']),
         metadata: z.object({

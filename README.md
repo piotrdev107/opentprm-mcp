@@ -13,11 +13,47 @@ Runs with **zero outbound network access**, **zero telemetry**, and **zero docum
 
 ## MCP tools (local `stdio`)
 
-| Tool                       | Purpose                                                                                                                                                                                                                                                                                                                              |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `check_artefact_freshness` | Deterministically validates ISO/IEC 27001:2022 edition & expiry (enforcing the 31 October 2025 IAF MD 26 cutoff for 2013 certificates), SOC 2 Type II period/continuity/opinion/bridge letters, penetration-test age/methodology/retest checks, DPA signature/freshness, and subprocessor list diffs against an explicit `asOfDate`. |
-| `verify_citations`         | Checks verbatim quotes and page numbers against local UTF-8 text, Markdown, or pre-extracted page-indexed text (`exact` or `normalised`).                                                                                                                                                                                            |
-| `format_validation_report` | Deterministically formats canonical findings into CSV (with formula-injection guard), Markdown, or JSON.                                                                                                                                                                                                                             |
+| Tool                       | Purpose                                                                                                                                                                                                                                                                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `check_artefact_freshness` | Deterministically validates ISO/IEC 27001:2022 edition & expiry (enforcing the 31 October 2025 IAF MD 26 cutoff for 2013 certificates), SOC 2 Type II period/continuity/opinion/bridge letters, penetration-test age/methodology/retest checks, DPA signature/freshness, and sub-processor list diffs against an explicit `asOfDate`. |
+| `verify_citations`         | Checks verbatim quotes and page numbers against local UTF-8 text, Markdown, or page-indexed JSON (`Array<{ page: number; text: string }>`) (`exact` or `normalised`).                                                                                                                                                                 |
+| `format_validation_report` | Deterministically formats canonical findings into CSV (with formula-injection guard), Markdown, or JSON.                                                                                                                                                                                                                              |
+
+### Default `check_artefact_freshness` policy thresholds
+
+All defaults are overridable per call via `input.policy` and reflect firm proportionality defaults (not universal statutory deadlines):
+
+| Policy key                       | Default  | Applies to                                                                   |
+| -------------------------------- | -------- | ---------------------------------------------------------------------------- |
+| `requiredIsoEdition`             | `'2022'` | ISO/IEC 27001 edition check (2013 is a `blocker` after `2025-10-31`)         |
+| `isoExpiryWarningDays`           | `60`     | ISO/IEC 27001 expiry warning window (days)                                   |
+| `maxSoc2AgeMonths`               | `12`     | SOC 2 Type II `periodEnd` ceiling (months)                                   |
+| `maxBridgeLetterDays`            | `90`     | SOC 2 gap ceiling for `material` / financial-control suppliers & bridge span |
+| `nonMaterialMaxGapDays`          | `180`    | SOC 2 gap ceiling for `standard` and `low` suppliers                         |
+| `maxDpaAgeMonths`                | `12`     | DPA `updatedDate` / `signedDate` review window (months)                      |
+| `maxSubprocessorAgeMonths`       | `12`     | Sub-processor list `dated` review window (months)                            |
+| `maxPentestAgeMonths`            | `12`     | Penetration test age cap for `material` / financial-control suppliers        |
+| `nonMaterialMaxPentestAgeMonths` | `18`     | Penetration test age cap for `standard` suppliers                            |
+| `lowRiskMaxPentestAgeMonths`     | `24`     | Penetration test age cap for `low` suppliers (matches `18–24 months` skill)  |
+
+Supplied `iso27001.issueDate` and `soc2.bridgeLetter.signedDate` values are validated for ISO format, future dates (`> asOfDate`), and logical ordering (`issueDate <= expiryDate`, `signedDate >= coveredFrom`, with an `info` note if `signedDate < coveredTo`). Any supplied `soc2.bridgeLetter` is validated even when the SOC 2 gap is within the tier ceiling.
+
+### `verify_citations` `file` mode
+
+- `.json` files (case-insensitive) are parsed and validated with Zod as `Array<{ page: number; text: string }>` (with positive integer `page`). Invalid JSON or schema mismatches return a tool error.
+- `.txt`, `.md`, and `.csv` files are split on form-feed (`\f`) delimiters into 1-indexed pages.
+
+### Mapping skill JSON outputs to `CanonicalFinding` (`format_validation_report`)
+
+`format_validation_report` accepts an array of canonical finding objects with fields: `finding_id`, `severity` (`blocker | warning | info`), `checklist_item`, `document`, `page` (`number | null`), `evidence` (`string | null`), `action`, `owner`, `due_date` (`string | null`), and `status`. When calling it after one of the five skills in `opentprm-skills`, map the native JSON array as follows:
+
+| Skill array                                        | `finding_id`           | `severity`                                                                            | `checklist_item`        | `document`                                        | `page`          | `evidence`                              | `action`                             | `owner`                                                | `due_date` | `status` |
+| -------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------- | ----------------------- | ------------------------------------------------- | --------------- | --------------------------------------- | ------------------------------------ | ------------------------------------------------------ | ---------- | -------- |
+| `soc2-type2-review` (`findings[]`)                 | `finding_id`           | `severity`                                                                            | `title` (or `category`) | `'SOC 2 Type II'` (or `evidence.section`)         | `evidence.page` | `evidence.quote`                        | `action`                             | `owner`                                                | `null`     | `'open'` |
+| `iso27001-pentest-review` (`findings[]`)           | `finding_id`           | `severity`                                                                            | `title` (or `category`) | `evidence.document` (or `'ISO 27001 / Pen-Test'`) | `evidence.page` | `evidence.quote`                        | `action`                             | `owner`                                                | `null`     | `'open'` |
+| `supplier-contract-dpa-review` (`clause_checks[]`) | `` `${regime}-${i}` `` | `severity`                                                                            | `clause`                | `regime` (or contract artefact name)              | `evidence.page` | `evidence.quote` (or `issue` if `null`) | `redline_request`                    | `decision_owner`                                       | `null`     | `status` |
+| `ai-vendor-screening` (`screening_checks[]`)       | `check_id`             | `severity`                                                                            | `issue` (or `check_id`) | `regime` (or AI artefact name)                    | `evidence.page` | `evidence.quote`                        | `required_action`                    | `decision_owner`                                       | `null`     | `status` |
+| `supplier-materiality-check` (`reasons[]`)         | `` `MAT-${rule}` ``    | `met` -> `blocker`/`info`, `undetermined` -> `warning`, `not_met` -> skip (or `info`) | `rule`                  | `evidence.location` (or `'Intake / Register'`)    | `null`          | `evidence.quote`                        | Linked follow-up question or confirm | `decision_owner` (or follow-up `owner_role` / `owner`) | `null`     | `result` |
 
 ## Build & verify from source (GitHub clone)
 
@@ -91,6 +127,14 @@ claude mcp add opentprm -- node /ABS/PATH/TO/opentprm-mcp/dist/src/index.js --al
     }
   }
 }
+```
+
+### Codex (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.opentprm]
+command = "node"
+args = ["/ABS/PATH/TO/opentprm-mcp/dist/src/index.js", "--allowed-root", "/ABS/PATH/TO/SUPPLIER-PACKS"]
 ```
 
 ## Runtime network isolation (Node 24 Permission Model)
