@@ -2,7 +2,6 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { readAllowedTextFile } from './io/safe-fs.js';
 import { evaluateFreshness } from './rules/freshness.js';
-import { validateRoiPackage } from './rules/roi.js';
 import { verifyCitations, type PageText } from './rules/citations.js';
 import { formatValidationReport } from './rules/report.js';
 
@@ -120,55 +119,6 @@ export function buildServer(config: ServerConfig): McpServer {
     async (input) => {
       try {
         const result = evaluateFreshness(input);
-        return {
-          content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-          structuredContent: result as unknown as Record<string, unknown>,
-        };
-      } catch (err) {
-        return {
-          isError: true,
-          content: [{ type: 'text', text: err instanceof Error ? err.message : String(err) }],
-        };
-      }
-    }
-  );
-
-  server.registerTool(
-    'validate_roi_package',
-    {
-      title: 'Validate Register of Information Package',
-      description:
-        'Offline schema and cross-table referential integrity checks for EU DORA (EU) 2024/2956 and UK FCA PS26/2 / PRA PS7/26 logical baseline Registers of information.',
-      inputSchema: {
-        framework: z.enum(['dora-2024-2956', 'uk-mtp-ps26-2-ps7-26']),
-        tables: z.record(
-          z.string(),
-          z.object({
-            format: z.enum(['csv', 'json']),
-            content: z.string().optional(),
-            path: z.string().optional(),
-          })
-        ),
-      },
-      annotations: READ_ONLY_ANNOTATIONS,
-    },
-    async (input) => {
-      try {
-        const resolvedTables: Record<string, { format: 'csv' | 'json'; content: string }> = {};
-        for (const [name, payload] of Object.entries(input.tables)) {
-          if (payload.content !== undefined && payload.path !== undefined) {
-            throw new Error(`Table "${name}" must specify either "content" or "path", not both.`);
-          }
-          if (payload.content !== undefined) {
-            resolvedTables[name] = { format: payload.format, content: payload.content };
-          } else if (payload.path !== undefined) {
-            const fileText = await readAllowedTextFile(config.allowedRoot, payload.path);
-            resolvedTables[name] = { format: payload.format, content: fileText };
-          } else {
-            throw new Error(`Table "${name}" must provide either "content" or "path".`);
-          }
-        }
-        const result = validateRoiPackage({ framework: input.framework, tables: resolvedTables });
         return {
           content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
           structuredContent: result as unknown as Record<string, unknown>,

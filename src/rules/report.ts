@@ -1,5 +1,18 @@
-import { serializeCsvCell } from '../io/csv.js';
 import type { CanonicalFinding, Severity } from '../types.js';
+
+const FORMULA_PREFIX = /^[=+\-@\t\r]/;
+
+function serializeCsvCell(value: string | number | null | undefined, formulaGuard = true): string {
+  if (value === null || value === undefined) return '';
+  let str = String(value);
+  if (formulaGuard && FORMULA_PREFIX.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
 
 const SEVERITY_RANK: Record<Severity, number> = {
   blocker: 0,

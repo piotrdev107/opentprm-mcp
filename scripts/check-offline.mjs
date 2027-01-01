@@ -68,13 +68,6 @@ for (const file of files) {
   }
 
   for (const pattern of BANNED_GLOBALS) {
-    // Only src/cli.ts is permitted to write human/JSON output to stdout.
-    if (
-      rel === path.join('src', 'cli.ts') &&
-      (pattern.source.includes('console\\.log') || pattern.source.includes('stdout'))
-    ) {
-      continue;
-    }
     if (pattern.test(content)) {
       violations.push(`${rel}: forbidden global or stdout call matching ${pattern}`);
     }

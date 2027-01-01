@@ -1,7 +1,7 @@
 {
   "name": "@opentprm/mcp",
   "version": "0.2.0",
-  "description": "Local, offline-safe MCP server and CLI for deterministic third-party risk management checks.",
+  "description": "Local, offline-safe MCP server for deterministic third-party risk management checks.",
   "type": "module",
   "license": "MIT",
   "homepage": "https://opentprm.com/tools",
@@ -23,8 +23,7 @@
     "third-party-risk"
   ],
   "bin": {
-    "opentprm-mcp": "./dist/src/index.js",
-    "opentprm-check": "./dist/src/cli.js"
+    "opentprm-mcp": "./dist/src/index.js"
   },
   "files": [
     "dist",
@@ -35,7 +34,7 @@
     "node": ">=22.22.3"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"import('node:fs').then(fs => fs.cpSync('src/data', 'dist/src/data', { recursive: true }))\"",
+    "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test dist/tests/*.test.js",
     "check:offline": "node scripts/check-offline.mjs",

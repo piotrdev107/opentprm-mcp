@@ -7,7 +7,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
 const SERVER_ENTRY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'index.js');
 
-test('stdio e2e: lists all 4 read-only tools and executes verify_citations + error handling', async () => {
+test('stdio e2e: lists all 3 read-only MCP tools and executes verify_citations + error handling', async () => {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [SERVER_ENTRY],
@@ -18,12 +18,7 @@ test('stdio e2e: lists all 4 read-only tools and executes verify_citations + err
     await client.connect(transport);
     const list = await client.listTools();
     const names = list.tools.map((t) => t.name).sort();
-    assert.deepEqual(names, [
-      'check_artefact_freshness',
-      'format_validation_report',
-      'validate_roi_package',
-      'verify_citations',
-    ]);
+    assert.deepEqual(names, ['check_artefact_freshness', 'format_validation_report', 'verify_citations']);
     for (const tool of list.tools) {
       assert.equal(tool.annotations?.readOnlyHint, true);
       assert.equal(tool.annotations?.openWorldHint, false);
