@@ -1,6 +1,8 @@
 # OpenTPRM MCP (`@opentprm/mcp` v0.2)
 
-An open, offline-safe local `stdio` Model Context Protocol (MCP) server for deterministic third-party risk checks. Built to run alongside the MIT-licensed AI review workflows in [`piotrdev107/opentprm-skills`](https://github.com/piotrdev107/opentprm-skills) inside **Claude Desktop**, **Claude Code**, **Antigravity**, **Cursor**, **VS Code Copilot**, and **Codex**.
+Optional supporting offline `stdio` Model Context Protocol (MCP) server for the five core OpenTPRM supplier-review workflows ([`piotrdev107/opentprm-skills`](https://github.com/piotrdev107/opentprm-skills): materiality, SOC 2 Type II, DPA & contracts, ISO 27001 & pen tests, and AI vendor screening).
+
+The five workflows do the core supplier analysis and run standalone in Microsoft 365 Copilot, Claude web, or ChatGPT with zero Node install. Connect `@opentprm/mcp` inside **Claude Desktop**, **Claude Code**, **Antigravity**, **Cursor**, **VS Code Copilot**, or **Codex** when you want deterministic offline proof behind those reviews: certificate date maths, verbatim quote verification, and formula-safe audit exports.
 
 Runs with **zero outbound network access**, **zero telemetry**, and **zero document retention**.
 
