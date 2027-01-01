@@ -55,7 +55,65 @@ Supplied `iso27001.issueDate` and `soc2.bridgeLetter.signedDate` values are vali
 | `ai-vendor-screening` (`screening_checks[]`)       | `check_id`             | `severity`                                                                            | `issue` (or `check_id`) | `regime` (or AI artefact name)                    | `evidence.page` | `evidence.quote`                        | `required_action`                    | `decision_owner`                                       | `null`     | `status` |
 | `supplier-materiality-check` (`reasons[]`)         | `` `MAT-${rule}` ``    | `met` -> `blocker`/`info`, `undetermined` -> `warning`, `not_met` -> skip (or `info`) | `rule`                  | `evidence.location` (or `'Intake / Register'`)    | `null`          | `evidence.quote`                        | Linked follow-up question or confirm | `decision_owner` (or follow-up `owner_role` / `owner`) | `null`     | `result` |
 
-## Build & verify from source (GitHub clone)
+## Quick setup
+
+### Option 1 — Let your AI agent set it up (recommended)
+
+Paste this prompt into **Antigravity**, **Claude Code**, **Cursor**, **VS Code Copilot**, or **Codex**:
+
+> Set up `@opentprm/mcp` (`npx -y @opentprm/mcp`) as a local stdio MCP server in this workspace so you can run offline supplier freshness checks, verify verbatim citations, and format audit reports.
+
+Requires Node `>= 22.22.3`. Runs with zero outbound network calls and zero filesystem reads by default (inline text/JSON mode).
+
+### Option 2 — Manual host configuration
+
+**Antigravity (`mcp_config.json`), Claude Desktop (`claude_desktop_config.json`), and Cursor (`.cursor/mcp.json`):**
+
+```json
+{
+  "mcpServers": {
+    "opentprm": {
+      "command": "npx",
+      "args": ["-y", "@opentprm/mcp"]
+    }
+  }
+}
+```
+
+**Claude Code:**
+
+```sh
+claude mcp add opentprm -- npx -y @opentprm/mcp
+```
+
+**VS Code / GitHub Copilot (`.vscode/mcp.json`):**
+
+```json
+{
+  "servers": {
+    "opentprm": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@opentprm/mcp"]
+    }
+  }
+}
+```
+
+**Codex (`~/.codex/config.toml`):**
+
+```toml
+[mcp_servers.opentprm]
+command = "npx"
+args = ["-y", "@opentprm/mcp"]
+```
+
+## Optional: local file reads, Node 24 sandbox & building from source
+
+Inline text/JSON mode needs zero extra flags and performs zero filesystem reads.
+
+- **Read local files from one folder:** append `--allowed-root /ABS/PATH/TO/SUPPLIER-PACKS` to the server `args`.
+- **Audit and build from GitHub source:**
 
 ```sh
 git clone https://github.com/piotrdev107/opentprm-mcp.git opentprm-mcp
@@ -66,86 +124,11 @@ npm test
 npm run check:offline
 ```
 
-Optional global link for `opentprm-mcp`:
+- **Node 24 Permission Model (blocks outbound sockets at the runtime level by omitting `--allow-net`):**
 
 ```sh
-npm link
+node --permission --allow-fs-read=/ABS/PATH/TO/opentprm-mcp --allow-fs-read=/ABS/PATH/TO/SUPPLIER-PACKS /ABS/PATH/TO/opentprm-mcp/dist/src/index.js --allowed-root /ABS/PATH/TO/SUPPLIER-PACKS
 ```
-
-## Connect to your AI host (`stdio` MCP)
-
-Replace `/ABS/PATH/TO/opentprm-mcp` with the cloned repository path, and `/ABS/PATH/TO/SUPPLIER-PACKS` with the single folder you want the read-only server permitted to inspect (omit `--allowed-root` if you only pass inline text/JSON).
-
-### Antigravity (`mcp_config.json`) & Claude Desktop (`claude_desktop_config.json`)
-
-```json
-{
-  "mcpServers": {
-    "opentprm": {
-      "command": "node",
-      "args": [
-        "--permission",
-        "--allow-fs-read=/ABS/PATH/TO/opentprm-mcp",
-        "--allow-fs-read=/ABS/PATH/TO/SUPPLIER-PACKS",
-        "/ABS/PATH/TO/opentprm-mcp/dist/src/index.js",
-        "--allowed-root",
-        "/ABS/PATH/TO/SUPPLIER-PACKS"
-      ]
-    }
-  }
-}
-```
-
-### Claude Code (CLI or `.mcp.json`)
-
-```sh
-claude mcp add opentprm -- node /ABS/PATH/TO/opentprm-mcp/dist/src/index.js --allowed-root /ABS/PATH/TO/SUPPLIER-PACKS
-```
-
-### Cursor (`.cursor/mcp.json`)
-
-```json
-{
-  "mcpServers": {
-    "opentprm": {
-      "command": "node",
-      "args": ["/ABS/PATH/TO/opentprm-mcp/dist/src/index.js", "--allowed-root", "/ABS/PATH/TO/SUPPLIER-PACKS"]
-    }
-  }
-}
-```
-
-### VS Code / GitHub Copilot (`.vscode/mcp.json`)
-
-```json
-{
-  "servers": {
-    "opentprm": {
-      "type": "stdio",
-      "command": "node",
-      "args": ["/ABS/PATH/TO/opentprm-mcp/dist/src/index.js", "--allowed-root", "/ABS/PATH/TO/SUPPLIER-PACKS"]
-    }
-  }
-}
-```
-
-### Codex (`~/.codex/config.toml`)
-
-```toml
-[mcp_servers.opentprm]
-command = "node"
-args = ["/ABS/PATH/TO/opentprm-mcp/dist/src/index.js", "--allowed-root", "/ABS/PATH/TO/SUPPLIER-PACKS"]
-```
-
-## Runtime network isolation (Node 24 Permission Model)
-
-Omitting `--allow-net` blocks outbound sockets at the Node runtime level:
-
-```sh
-node --permission --allow-fs-read=/path/to/pack dist/src/index.js --allowed-root /path/to/pack
-```
-
-Inline text/JSON mode requires no `--allowed-root` and performs zero filesystem reads.
 
 ## Explicit limits
 

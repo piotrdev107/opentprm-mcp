@@ -26,10 +26,13 @@
     "opentprm-mcp": "./dist/src/index.js"
   },
   "files": [
-    "dist",
+    "dist/src",
     "LICENSE",
     "README.md"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.22.3"
   },
@@ -38,6 +41,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test dist/tests/*.test.js",
     "check:offline": "node scripts/check-offline.mjs",
+    "prepublishOnly": "npm run typecheck && npm test && npm run check:offline",
     "start": "node dist/src/index.js"
   },
   "dependencies": {
